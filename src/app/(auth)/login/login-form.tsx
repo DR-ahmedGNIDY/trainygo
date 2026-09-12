@@ -44,7 +44,17 @@ export function LoginForm() {
     });
 
     if (!res || res.error) {
-      setServerError(t.auth.invalidCredentials);
+      // `code` is set by the typed CredentialsSignin subclasses in the auth
+      // provider, so a lockout or a suspended account no longer looks like a
+      // wrong password.
+      const code = res?.code;
+      setServerError(
+        code === "rate_limited"
+          ? t.auth.tooManyAttempts
+          : code === "account_suspended"
+            ? t.auth.accountSuspended
+            : t.auth.invalidCredentials,
+      );
       return;
     }
 

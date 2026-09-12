@@ -49,7 +49,12 @@ export interface RateLimitRule {
 
 /** Predefined rules for the app's sensitive endpoints. */
 export const RATE_LIMITS = {
-  login: { name: "login", limit: 5, windowMs: 15 * 60_000 },
+  // Counted per identifier and only on FAILED attempts (see auth/index.ts), so
+  // a legitimate user re-typing their password is never locked out.
+  login: { name: "login", limit: 10, windowMs: 15 * 60_000 },
+  // Per-IP ceiling. Deliberately much looser than the per-identifier rule: a
+  // gym, office or mobile carrier NAT puts many legitimate users on one IP.
+  loginIp: { name: "login_ip", limit: 50, windowMs: 15 * 60_000 },
   register: { name: "register", limit: 3, windowMs: 60 * 60_000 },
   passwordReset: { name: "pwreset", limit: 5, windowMs: 60 * 60_000 },
   mediaSignature: { name: "media", limit: 30, windowMs: 60 * 60_000 },
@@ -89,4 +94,41 @@ export function rateLimit(rule: RateLimitRule, identifier: string): RateLimitRes
     remaining: rule.limit - existing.count,
     retryAfterSeconds: 0,
   };
+}
+
+/**
+ * Reports whether `identifier` is currently over `rule` WITHOUT recording a
+ * hit. Use this for flows where only failures should burn quota (e.g. login):
+ * peek first, then `recordRateLimitHit` on failure and `resetRateLimit` on
+ * success. Using `rateLimit` there would count successful logins too and lock
+ * a legitimate user out with the wrong password message.
+ */
+export function peekRateLimit(rule: RateLimitRule, identifier: string): RateLimitResult {
+  const now = Date.now();
+  const existing = buckets.get(`${rule.name}:${identifier}`);
+  if (!existing || existing.resetAt <= now) {
+    return { ok: true, remaining: rule.limit, retryAfterSeconds: 0 };
+  }
+  if (existing.count >= rule.limit) {
+    return {
+      ok: false,
+      remaining: 0,
+      retryAfterSeconds: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
+    };
+  }
+  return {
+    ok: true,
+    remaining: rule.limit - existing.count,
+    retryAfterSeconds: 0,
+  };
+}
+
+/** Records one hit against `rule` for `identifier`, ignoring the verdict. */
+export function recordRateLimitHit(rule: RateLimitRule, identifier: string): void {
+  rateLimit(rule, identifier);
+}
+
+/** Clears the window for `identifier` (e.g. after a successful login). */
+export function resetRateLimit(rule: RateLimitRule, identifier: string): void {
+  buckets.delete(`${rule.name}:${identifier}`);
 }
