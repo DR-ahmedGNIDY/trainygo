@@ -1,7 +1,6 @@
 import {
   LayoutDashboard,
   Users,
-  UserPlus,
   Dumbbell,
   Layers,
   ClipboardList,
@@ -26,7 +25,6 @@ import {
   Wrench,
   UserCog,
   RefreshCw,
-  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import type { Dictionary } from "@/lib/i18n/dictionaries";
@@ -69,14 +67,12 @@ export function getCoachNav(t: Dictionary, opts?: { branding?: boolean; teamCtx?
       label: g.clients,
       items: [
         { label: n.allClients, href: "/coach/clients", icon: Users, exact: true, permission: "canManageClients" },
-        { label: n.addClient, href: "/coach/clients/new", icon: UserPlus, permission: "canManageClients" },
       ],
     },
     {
       label: g.workout,
       items: [
         { label: n.exerciseLibrary, href: "/coach/exercises", icon: Dumbbell, permission: "canAccessExercises" },
-        { label: n.workoutTemplates, href: "/coach/templates", icon: Layers, permission: "canAccessTemplates" },
         { label: n.clientPrograms, href: "/coach/programs", icon: ClipboardList, permission: "canAccessWorkout" },
         { label: n.workoutReports, href: "/coach/workout-reports", icon: FileText, permission: "canAccessReports" },
         { label: n.changeRequests, href: "/coach/exercise-change-requests", icon: RefreshCw, permission: "canAccessWorkout" },
@@ -86,8 +82,6 @@ export function getCoachNav(t: Dictionary, opts?: { branding?: boolean; teamCtx?
       label: g.nutrition,
       items: [
         { label: n.foodLibrary, href: "/coach/nutrition/foods", icon: Apple, permission: "canAccessFoods" },
-        { label: n.nutritionGenerator, href: "/coach/nutrition/generator", icon: Sparkles, permission: "canAccessTemplates" },
-        { label: n.nutritionTemplates, href: "/coach/nutrition/templates", icon: Salad, permission: "canAccessTemplates" },
         { label: n.clientNutritionPlans, href: "/coach/nutrition/plans", icon: NotebookPen, permission: "canAccessNutrition" },
         { label: n.nutritionProgress, href: "/coach/nutrition/progress", icon: TrendingUp, permission: "canAccessNutrition" },
       ],

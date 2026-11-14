@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Plus, NotebookPen, MoreHorizontal, Archive, Trash2, Pencil, Loader2, ImageIcon, ListTree, X } from "lucide-react";
+import { Plus, NotebookPen, MoreHorizontal, Archive, Trash2, Pencil, Loader2, ImageIcon, ListTree, X, Salad } from "lucide-react";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { Card, CardContent } from "@/components/ui/card";
@@ -80,11 +80,14 @@ export function NutritionPlansView({
   templates,
   clients,
   canWrite,
+  canSeeTemplates,
 }: {
   plans: PlanRow[];
   templates: PickItem[];
   clients: PickClient[];
   canWrite: boolean;
+  /** Team members without `canAccessTemplates` would only hit a redirect, so hide the link from them. Deliberately NOT tied to canWrite: browsing templates is read-only. */
+  canSeeTemplates: boolean;
 }) {
   const { t, locale } = useI18n();
   const L = (ar: string, en: string) => (locale === "ar" ? ar : en);
@@ -114,11 +117,15 @@ export function NutritionPlansView({
   return (
     <div>
       <PageHeader title={t.dashboard.coachNav.clientNutritionPlans} description={L("خطط التغذية المُسندة لعملائك.", "Nutrition plans assigned to your clients.")}>
+        {canSeeTemplates && (
+          <Button asChild variant="outline"><Link href="/coach/nutrition/templates"><Salad className="h-4 w-4" />{t.dashboard.coachNav.nutritionTemplates}</Link></Button>
+        )}
         {canWrite && <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />{L("إسناد خطة", "Assign plan")}</Button>}
       </PageHeader>
 
       {plans.length === 0 ? (
         <EmptyState icon={NotebookPen} title={t.common.emptyTitle} description={L("أسند قالب تغذية لعميل أو ارفع صورة الخطة لإنشاء أول خطة.", "Assign a nutrition template to a client, or upload a plan image, to create the first plan.")}>
+          {canSeeTemplates && <Button asChild variant="outline"><Link href="/coach/nutrition/templates"><Salad className="h-4 w-4" />{t.dashboard.coachNav.nutritionTemplates}</Link></Button>}
           {canWrite && <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />{L("إسناد خطة", "Assign plan")}</Button>}
         </EmptyState>
       ) : (

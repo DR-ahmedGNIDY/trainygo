@@ -1,5 +1,5 @@
 import { requireCoachArea } from "@/lib/auth/session";
-import { canAccessWorkout } from "@/lib/permissions/team";
+import { canAccessWorkout, canAccessTemplates } from "@/lib/permissions/team";
 import { coachCanWrite } from "@/lib/permissions";
 import { listPrograms } from "@/lib/services/programs";
 import { listWorkoutTemplates } from "@/lib/services/workout-templates";
@@ -40,6 +40,7 @@ export default async function ClientProgramsPage() {
       nutritionTemplates={nutritionTemplates}
       clients={clients}
       canWrite={coachCanWrite(ctx.status)}
+      canSeeTemplates={canAccessTemplates(ctx)}
     />
   );
 }

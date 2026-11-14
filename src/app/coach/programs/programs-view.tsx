@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Plus,
   ClipboardList,
+  Layers,
   MoreHorizontal,
   Archive,
   Trash2,
@@ -80,12 +81,15 @@ export function ProgramsView({
   nutritionTemplates,
   clients,
   canWrite,
+  canSeeTemplates,
 }: {
   programs: ProgramRow[];
   templates: PickItem[];
   nutritionTemplates: PickItem[];
   clients: PickClient[];
   canWrite: boolean;
+  /** Team members without `canAccessTemplates` would only hit a redirect, so hide the link from them. Deliberately NOT tied to canWrite: browsing templates is read-only. */
+  canSeeTemplates: boolean;
 }) {
   const { t, locale } = useI18n();
   const L = (ar: string, en: string) => (locale === "ar" ? ar : en);
@@ -104,6 +108,9 @@ export function ProgramsView({
   return (
     <div>
       <PageHeader title={t.dashboard.coachNav.clientPrograms} description={L("البرامج التدريبية المُسندة لعملائك.", "Workout programs assigned to your clients.")}>
+        {canSeeTemplates && (
+          <Button asChild variant="outline"><Link href="/coach/templates"><Layers className="h-4 w-4" />{t.dashboard.coachNav.workoutTemplates}</Link></Button>
+        )}
         {canWrite && (
           <>
             <CopyDialog workoutTemplates={templates} nutritionTemplates={nutritionTemplates} clients={clients} />
@@ -114,6 +121,7 @@ export function ProgramsView({
 
       {programs.length === 0 ? (
         <EmptyState icon={ClipboardList} title={t.common.emptyTitle} description={L("أسند قالب تدريب لعميل لإنشاء أول برنامج.", "Assign a template to a client to create the first program.")}>
+          {canSeeTemplates && <Button asChild variant="outline"><Link href="/coach/templates"><Layers className="h-4 w-4" />{t.dashboard.coachNav.workoutTemplates}</Link></Button>}
           {canWrite && <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />{t.dashboard.ui.assignProgram}</Button>}
         </EmptyState>
       ) : (

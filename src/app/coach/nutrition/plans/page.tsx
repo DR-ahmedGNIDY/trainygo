@@ -1,5 +1,5 @@
 import { requireCoachArea } from "@/lib/auth/session";
-import { canAccessNutrition } from "@/lib/permissions/team";
+import { canAccessNutrition, canAccessTemplates } from "@/lib/permissions/team";
 import { coachCanWrite } from "@/lib/permissions";
 import { listNutritionPlans } from "@/lib/services/nutrition-plans";
 import { listNutritionImagePlans } from "@/lib/services/nutrition-image-plans";
@@ -57,5 +57,13 @@ export default async function ClientNutritionPlansPage() {
     return { id: String(c._id), name: c.name, code: (cp.clientCode as string) ?? "" };
   });
 
-  return <NutritionPlansView plans={plans} templates={templates} clients={clients} canWrite={coachCanWrite(ctx.status)} />;
+  return (
+    <NutritionPlansView
+      plans={plans}
+      templates={templates}
+      clients={clients}
+      canWrite={coachCanWrite(ctx.status)}
+      canSeeTemplates={canAccessTemplates(ctx)}
+    />
+  );
 }
