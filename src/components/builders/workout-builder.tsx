@@ -2,11 +2,13 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Reorder, useDragControls, AnimatePresence } from "framer-motion";
 import {
   Plus,
   Minus,
   Trash2,
-  ChevronUp,
+  Copy,
+  GripVertical,
   ChevronDown,
   Search,
   Save,
@@ -42,7 +44,31 @@ export interface BExercise {
   tempo?: string;
   notes?: string;
   order: number;
+  /** Transient client-only id for drag/expand tracking; stripped before save. */
+  uid?: string;
 }
+
+let _uidSeq = 0;
+const newUid = () => `ex_${Date.now().toString(36)}_${(_uidSeq++).toString(36)}`;
+/** Ensure every exercise carries a stable uid for drag/animation tracking. */
+const withUids = (weeks: BWeek[]): BWeek[] =>
+  weeks.map((w) => ({
+    ...w,
+    days: w.days.map((d) => ({
+      ...d,
+      exercises: d.exercises.map((e) => ({ ...e, uid: e.uid ?? newUid() })),
+    })),
+  }));
+/** Drop the transient uid so saved data matches the persisted schema. */
+const stripUids = (weeks: BWeek[]): BWeek[] =>
+  weeks.map((w) => ({
+    ...w,
+    days: w.days.map((d) => ({
+      ...d,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      exercises: d.exercises.map(({ uid, ...rest }) => rest),
+    })),
+  }));
 export interface BDay {
   dayNumber: number;
   name: { ar: string; en: string };
@@ -83,8 +109,8 @@ export function WorkoutBuilder({
   const BackArrow = dir === "rtl" ? ArrowRight : ArrowLeft;
   const [nameAr, setNameAr] = useState(initialNameAr);
   const [nameEn, setNameEn] = useState(initialNameEn);
-  const [weeks, setWeeks] = useState<BWeek[]>(
-    initialWeeks.length ? initialWeeks : [{ weekNumber: 1, name: { ar: "الأسبوع 1", en: "Week 1" }, days: [] }],
+  const [weeks, setWeeks] = useState<BWeek[]>(() =>
+    withUids(initialWeeks.length ? initialWeeks : [{ weekNumber: 1, name: { ar: "الأسبوع 1", en: "Week 1" }, days: [] }]),
   );
   const [picker, setPicker] = useState<{ w: number; d: number } | null>(null);
   const [activeDay, setActiveDay] = useState(0);
@@ -125,10 +151,27 @@ export function WorkoutBuilder({
   const addDay = (wi: number) => mut((w) => { const d = w[wi].days; d.push({ dayNumber: d.length + 1, name: { ar: `اليوم ${d.length + 1}`, en: `Day ${d.length + 1}` }, exercises: [] }); });
   const removeDay = (wi: number, di: number) => mut((w) => { w[wi].days.splice(di, 1); w[wi].days.forEach((x, i) => (x.dayNumber = i + 1)); });
   const addExercise = (wi: number, di: number, ex: { id: string; nameAr: string; nameEn: string }) =>
-    mut((w) => { const list = w[wi].days[di].exercises; list.push({ exercise: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn, sets: 3, reps: "8-12", restSeconds: 60, order: list.length + 1 }); });
+    mut((w) => { const list = w[wi].days[di].exercises; list.push({ exercise: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn, sets: 3, reps: "8-12", restSeconds: 60, order: list.length + 1, uid: newUid() }); });
   const removeExercise = (wi: number, di: number, ei: number) => mut((w) => { w[wi].days[di].exercises.splice(ei, 1); w[wi].days[di].exercises.forEach((x, i) => (x.order = i + 1)); });
-  const moveExercise = (wi: number, di: number, ei: number, dir: -1 | 1) =>
-    mut((w) => { const list = w[wi].days[di].exercises; const ni = ei + dir; if (ni < 0 || ni >= list.length) return; [list[ei], list[ni]] = [list[ni], list[ei]]; list.forEach((x, i) => (x.order = i + 1)); });
+  /** Drag-and-drop reorder: framer hands back the day's exercises in the new order. */
+  const reorderExercises = (wi: number, di: number, list: BExercise[]) =>
+    mut((w) => { w[wi].days[di].exercises = list.map((x, i) => ({ ...x, order: i + 1 })); });
+  /** Duplicate a whole day (fresh uids) right after it — fast progressive overload. */
+  const duplicateDay = (wi: number, di: number) =>
+    mut((w) => {
+      const copy = JSON.parse(JSON.stringify(w[wi].days[di])) as BDay;
+      copy.exercises.forEach((e) => (e.uid = newUid()));
+      w[wi].days.splice(di + 1, 0, copy);
+      w[wi].days.forEach((x, i) => (x.dayNumber = i + 1));
+    });
+  /** Duplicate a whole week (fresh uids) right after it. */
+  const duplicateWeek = (wi: number) =>
+    mut((w) => {
+      const copy = JSON.parse(JSON.stringify(w[wi])) as BWeek;
+      copy.days.forEach((d) => d.exercises.forEach((e) => (e.uid = newUid())));
+      w.splice(wi + 1, 0, copy);
+      w.forEach((x, i) => (x.weekNumber = i + 1));
+    });
   const setExField = (wi: number, di: number, ei: number, field: keyof BExercise, value: string) =>
     mut((w) => { const ex = w[wi].days[di].exercises[ei] as unknown as Record<string, unknown>; ex[field] = field === "sets" || field === "restSeconds" ? Number(value) || 0 : value; });
   // One-tap rep scheme: sets + reps together (progressive-overload presets).
@@ -137,92 +180,33 @@ export function WorkoutBuilder({
 
   function save() {
     startSaving(async () => {
-      const res = await onSave({ nameAr, nameEn, weeks });
+      const res = await onSave({ nameAr, nameEn, weeks: stripUids(weeks) });
       if (res.ok) { setSavedAt(new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })); router.refresh(); }
     });
   }
 
-  function exerciseRow(wi: number, di: number, ex: BExercise, ei: number, total: number) {
-    const media = ex.exercise ? mediaMap[ex.exercise] : undefined;
-    const key = `${wi}-${di}-${ei}`;
-    const open = expanded.has(key);
-    const restLabel = L("ث", "s");
-    const summary = `${ex.sets} ${t.client.sets} · ${ex.reps} ${t.client.reps}${ex.restSeconds ? ` · ${ex.restSeconds}${restLabel} ${t.client.rest}` : ""}`;
-    return (
-      <div key={ex.exercise ?? `${ex.nameEn}-${ei}`} className="overflow-hidden rounded-2xl border bg-card shadow-sm">
-        {/* Collapsed header — tap to expand/collapse. */}
-        <button type="button" onClick={() => toggleExpanded(key)} className="flex w-full items-center gap-3 p-2.5 text-start">
-          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-muted">
-            <ExerciseMedia
-              media={media ?? {}}
-              alt={locale === "ar" ? ex.nameAr : ex.nameEn}
-              className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden"
-              iconClassName="h-5 w-5 text-muted-foreground/40"
-            />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
-            <p className="truncate text-xs text-muted-foreground">{summary}</p>
-          </div>
-          <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
-        </button>
-
-        {open && (
-          <div className="space-y-3 border-t px-3 pb-3 pt-3">
-            {/* One-tap rep schemes. */}
-            <div className="flex flex-wrap gap-1.5">
-              {REP_PRESETS.map((p) => {
-                const active = ex.sets === p.sets && ex.reps === p.reps;
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => applyScheme(wi, di, ei, p.sets, p.reps)}
-                    className={cn(
-                      "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                      active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent",
-                    )}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Steppers + fields. */}
-            <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-              <Field label={t.client.sets}>
-                <Stepper value={ex.sets} min={1} max={20} onChange={(v) => setExField(wi, di, ei, "sets", String(v))} />
-              </Field>
-              <Field label={t.client.reps}>
-                <Input className="h-9 w-20" value={ex.reps} onChange={(e) => setExField(wi, di, ei, "reps", e.target.value)} />
-              </Field>
-              <Field label={`${t.client.rest} (${restLabel})`}>
-                <Stepper value={ex.restSeconds} min={0} max={600} step={15} onChange={(v) => setExField(wi, di, ei, "restSeconds", String(v))} />
-              </Field>
-              <Field label="Tempo">
-                <Input className="h-9 w-20" dir="ltr" value={ex.tempo ?? ""} onChange={(e) => setExField(wi, di, ei, "tempo", e.target.value)} />
-              </Field>
-            </div>
-            <Field label={L("ملاحظات", "Notes")}>
-              <Input className="h-9" value={ex.notes ?? ""} onChange={(e) => setExField(wi, di, ei, "notes", e.target.value)} />
-            </Field>
-
-            {/* Row actions. */}
-            <div className="flex items-center justify-between border-t pt-2">
-              <div className="flex gap-1">
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => moveExercise(wi, di, ei, -1)} disabled={ei === 0}><ChevronUp className="h-4 w-4" /></Button>
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => moveExercise(wi, di, ei, 1)} disabled={ei === total - 1}><ChevronDown className="h-4 w-4" /></Button>
-              </div>
-              <Button variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={() => removeExercise(wi, di, ei)}>
-                <Trash2 className="h-4 w-4" />{t.common.delete}
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
+  // Draggable, animated exercise list — shared by both builder modes.
+  const renderExerciseList = (wi: number, di: number, list: BExercise[]) => (
+    <Reorder.Group axis="y" values={list} onReorder={(next) => reorderExercises(wi, di, next)} className="space-y-2">
+      <AnimatePresence initial={false}>
+        {list.map((ex, ei) => (
+          <ExerciseRow
+            key={ex.uid}
+            ex={ex}
+            media={ex.exercise ? mediaMap[ex.exercise] : undefined}
+            open={!!ex.uid && expanded.has(ex.uid)}
+            locale={locale}
+            L={L}
+            t={t}
+            onToggle={() => ex.uid && toggleExpanded(ex.uid)}
+            onApplyScheme={(sets, reps) => applyScheme(wi, di, ei, sets, reps)}
+            onSetField={(field, value) => setExField(wi, di, ei, field, value)}
+            onRemove={() => removeExercise(wi, di, ei)}
+          />
+        ))}
+      </AnimatePresence>
+    </Reorder.Group>
+  );
 
   const nameFields = (
     <div className="mb-4 grid gap-3 sm:grid-cols-2">
@@ -282,20 +266,25 @@ export function WorkoutBuilder({
                 value={day.name[locale]}
                 onChange={(e) => mut((w) => { w[0].days[activeDay].name[locale] = e.target.value; })}
               />
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-destructive"
-                onClick={() => { removeDay(0, activeDay); setActiveDay((i) => Math.max(0, i - 1)); }}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
+              <div className="flex gap-1">
+                <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => { duplicateDay(0, activeDay); setActiveDay(activeDay + 1); }}>
+                  <Copy className="h-4 w-4" />{L("نسخ", "Duplicate")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 text-destructive"
+                  onClick={() => { removeDay(0, activeDay); setActiveDay((i) => Math.max(0, i - 1)); }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-2">
               {day.exercises.length === 0 && (
                 <p className="text-sm text-muted-foreground">{L("لا توجد تمارين لهذا اليوم — أضف تمريناً من المكتبة بالأسفل.", "No exercises for this day yet — add one from the library below.")}</p>
               )}
-              {day.exercises.map((ex, ei) => exerciseRow(0, activeDay, ex, ei, day.exercises.length))}
+              {renderExerciseList(0, activeDay, day.exercises)}
             </CardContent>
           </Card>
         )}
@@ -325,6 +314,7 @@ export function WorkoutBuilder({
               <CardTitle className="text-base">{L(`الأسبوع ${week.weekNumber}`, `Week ${week.weekNumber}`)}</CardTitle>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={() => addDay(wi)}><Plus className="h-4 w-4" />{L("يوم", "Day")}</Button>
+                <Button variant="outline" size="sm" onClick={() => duplicateWeek(wi)}><Copy className="h-4 w-4" />{L("نسخ الأسبوع", "Duplicate week")}</Button>
                 {weeks.length > 1 && <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeWeek(wi)}><Trash2 className="h-4 w-4" /></Button>}
               </div>
             </CardHeader>
@@ -336,12 +326,11 @@ export function WorkoutBuilder({
                     <Input className="h-8 max-w-xs" value={day.name[locale]} onChange={(e) => mut((w) => { w[wi].days[di].name[locale] = e.target.value; })} />
                     <div className="flex gap-1">
                       <Button variant="outline" size="sm" onClick={() => setPicker({ w: wi, d: di })}><Plus className="h-4 w-4" />{L("تمرين", "Exercise")}</Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => duplicateDay(wi, di)} title={L("نسخ اليوم", "Duplicate day")}><Copy className="h-4 w-4" /></Button>
                       <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeDay(wi, di)}><Trash2 className="h-4 w-4" /></Button>
                     </div>
                   </div>
-                  <div className="space-y-2">
-                    {day.exercises.map((ex, ei) => exerciseRow(wi, di, ex, ei, day.exercises.length))}
-                  </div>
+                  {renderExerciseList(wi, di, day.exercises)}
                 </div>
               ))}
             </CardContent>
@@ -363,6 +352,114 @@ export function WorkoutBuilder({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="space-y-1"><span className="text-[11px] text-muted-foreground">{label}</span>{children}</div>;
+}
+
+type I18nCtx = ReturnType<typeof useI18n>;
+
+/** A single draggable, collapsible exercise row (framer Reorder.Item). */
+function ExerciseRow({
+  ex,
+  media,
+  open,
+  locale,
+  L,
+  t,
+  onToggle,
+  onApplyScheme,
+  onSetField,
+  onRemove,
+}: {
+  ex: BExercise;
+  media: ExerciseMediaInfo | undefined;
+  open: boolean;
+  locale: I18nCtx["locale"];
+  L: (ar: string, en: string) => string;
+  t: I18nCtx["t"];
+  onToggle: () => void;
+  onApplyScheme: (sets: number, reps: string) => void;
+  onSetField: (field: keyof BExercise, value: string) => void;
+  onRemove: () => void;
+}) {
+  const controls = useDragControls();
+  const restLabel = L("ث", "s");
+  const summary = `${ex.sets} ${t.client.sets} · ${ex.reps} ${t.client.reps}${ex.restSeconds ? ` · ${ex.restSeconds}${restLabel} ${t.client.rest}` : ""}`;
+  return (
+    <Reorder.Item
+      value={ex}
+      dragListener={false}
+      dragControls={controls}
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.97 }}
+      transition={{ type: "spring", stiffness: 500, damping: 40 }}
+      className="overflow-hidden rounded-2xl border bg-card shadow-sm"
+    >
+      <div className="flex w-full items-center gap-1.5 p-2.5">
+        <button
+          type="button"
+          aria-label={L("اسحب لإعادة الترتيب", "Drag to reorder")}
+          onPointerDown={(e) => controls.start(e)}
+          className="flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-3 text-start">
+          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-muted">
+            <ExerciseMedia
+              media={media ?? {}}
+              alt={locale === "ar" ? ex.nameAr : ex.nameEn}
+              className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden"
+              iconClassName="h-5 w-5 text-muted-foreground/40"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
+            <p className="truncate text-xs text-muted-foreground">{summary}</p>
+          </div>
+          <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
+        </button>
+      </div>
+
+      {open && (
+        <div className="space-y-3 border-t px-3 pb-3 pt-3">
+          {/* One-tap rep schemes. */}
+          <div className="flex flex-wrap gap-1.5">
+            {REP_PRESETS.map((p) => {
+              const active = ex.sets === p.sets && ex.reps === p.reps;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => onApplyScheme(p.sets, p.reps)}
+                  className={cn(
+                    "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                    active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent",
+                  )}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Steppers + fields. */}
+          <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+            <Field label={t.client.sets}><Stepper value={ex.sets} min={1} max={20} onChange={(v) => onSetField("sets", String(v))} /></Field>
+            <Field label={t.client.reps}><Input className="h-9 w-20" value={ex.reps} onChange={(e) => onSetField("reps", e.target.value)} /></Field>
+            <Field label={`${t.client.rest} (${restLabel})`}><Stepper value={ex.restSeconds} min={0} max={600} step={15} onChange={(v) => onSetField("restSeconds", String(v))} /></Field>
+            <Field label="Tempo"><Input className="h-9 w-20" dir="ltr" value={ex.tempo ?? ""} onChange={(e) => onSetField("tempo", e.target.value)} /></Field>
+          </div>
+          <Field label={L("ملاحظات", "Notes")}><Input className="h-9" value={ex.notes ?? ""} onChange={(e) => onSetField("notes", e.target.value)} /></Field>
+
+          <div className="flex justify-end border-t pt-2">
+            <Button variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={onRemove}>
+              <Trash2 className="h-4 w-4" />{t.common.delete}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Reorder.Item>
+  );
 }
 
 /** Common sets×reps schemes — one tap fills both fields. */
