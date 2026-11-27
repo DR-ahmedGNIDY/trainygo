@@ -10,6 +10,7 @@ import {
   Copy,
   GripVertical,
   ChevronDown,
+  Check,
   Search,
   Save,
   Loader2,
@@ -23,11 +24,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  Sheet,
+  SheetContent,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { useI18n } from "@/components/providers/i18n-provider";
 import { searchExercisesAction, getExerciseMediaAction, type ExercisePickerItem, type ExerciseMediaInfo } from "@/lib/actions/exercises";
 import type { ActionResult } from "@/lib/actions/result";
@@ -636,6 +636,14 @@ function ExercisePicker({
   const [category, setCategory] = useState("all");
   const [results, setResults] = useState<ExercisePickerItem[]>([]);
   const [loading, setLoading] = useState(false);
+  // Multi-add: pick several exercises in one session; count + per-item check.
+  const [addedCount, setAddedCount] = useState(0);
+  const [added, setAdded] = useState<Set<string>>(new Set());
+
+  // Fresh session each time the sheet opens.
+  useEffect(() => {
+    if (open) { setAddedCount(0); setAdded(new Set()); setQ(""); setCategory("all"); }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -648,72 +656,115 @@ function ExercisePicker({
     return () => clearTimeout(id);
   }, [q, category, tab, open]);
 
+  const handleAdd = (ex: ExercisePickerItem) => {
+    onPick({ id: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn });
+    setAddedCount((c) => c + 1);
+    setAdded((prev) => new Set(prev).add(ex.id));
+  };
+
+  const pill = (activeV: boolean) =>
+    cn("rounded-full border px-2.5 py-1 text-xs font-medium transition-colors", activeV ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent");
+
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader><DialogTitle>{L("اختر تمريناً", "Pick an exercise")}</DialogTitle></DialogHeader>
-        <div className="flex gap-1.5">
-          {(["system", "mine"] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => setTab(v)}
-              className={cn(
-                "rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
-                tab === v ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent",
-              )}
-            >
-              {v === "system" ? L("تمارين النظام", "System exercises") : L("مكتبتي", "My library")}
-            </button>
-          ))}
-        </div>
-        <div className="relative">
-          <Search className="absolute top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground start-3" />
-          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.dashboard.ui.search} className="ps-9" />
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {MUSCLE_FILTERS.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              onClick={() => setCategory(m.value)}
-              className={cn(
-                "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                category === m.value ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent",
-              )}
-            >
-              {L(m.ar, m.en)}
-            </button>
-          ))}
-        </div>
-        <div className="max-h-80 space-y-1 overflow-y-auto scrollbar-thin">
-          {loading ? (
-            <p className="py-6 text-center text-sm text-muted-foreground"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></p>
-          ) : results.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">{t.common.noResults}</p>
-          ) : (
-            results.map((ex) => (
-              <button key={ex.id} onClick={() => { onPick({ id: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn }); onClose(); }} className={cn("flex w-full items-center gap-3 rounded-md border px-3 py-2 text-start transition-colors hover:bg-accent")}>
-                <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-muted">
-                  <ExerciseMedia
-                    media={{ videoUrl: ex.videoUrl, youtubeUrl: ex.youtubeUrl, imageUrlStart: ex.imageUrlStart, imageUrlEnd: ex.imageUrlEnd, gifUrl: ex.gifUrl }}
-                    alt={locale === "ar" ? ex.nameAr : ex.nameEn}
-                    className="absolute inset-0 flex h-full w-full items-center justify-center"
-                    iconClassName="h-5 w-5 text-muted-foreground/40"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
-                  {ex.targetMuscles && ex.targetMuscles.length > 0 && (
-                    <p className="truncate text-xs text-muted-foreground">{ex.targetMuscles.join("، ")}</p>
-                  )}
-                </div>
-                <Badge variant="outline">{ex.category}</Badge>
-              </button>
-            ))
+    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent
+        side="bottom"
+        hideClose
+        aria-describedby={undefined}
+        className="flex max-h-[88vh] flex-col gap-0 rounded-t-2xl p-0"
+      >
+        {/* Grab handle. */}
+        <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-muted-foreground/25" />
+
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-2 px-4 pb-2 pt-2">
+          <SheetTitle>{L("اختر تمارين", "Pick exercises")}</SheetTitle>
+          {addedCount > 0 && (
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+              {L(`أُضيف ${addedCount}`, `${addedCount} added`)}
+            </span>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+
+        {/* Filters. */}
+        <div className="mx-auto w-full max-w-2xl space-y-3 px-4 pb-3">
+          <div className="flex gap-1.5">
+            {(["system", "mine"] as const).map((v) => (
+              <button key={v} type="button" onClick={() => setTab(v)} className={cn("rounded-md border px-3 py-1.5 text-sm font-medium transition-colors", tab === v ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent")}>
+                {v === "system" ? L("تمارين النظام", "System exercises") : L("مكتبتي", "My library")}
+              </button>
+            ))}
+          </div>
+          <div className="relative">
+            <Search className="absolute top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground start-3" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.dashboard.ui.search} className="ps-9" />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {MUSCLE_FILTERS.map((m) => (
+              <button key={m.value} type="button" onClick={() => setCategory(m.value)} className={pill(category === m.value)}>
+                {L(m.ar, m.en)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Results. */}
+        <div className="flex-1 overflow-y-auto scrollbar-thin px-4 pb-3">
+          <div className="mx-auto w-full max-w-2xl">
+            {loading ? (
+              <p className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></p>
+            ) : results.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">{t.common.noResults}</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {results.map((ex) => {
+                  const isAdded = added.has(ex.id);
+                  return (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => handleAdd(ex)}
+                      className={cn(
+                        "overflow-hidden rounded-xl border text-start transition-colors hover:border-primary",
+                        isAdded && "border-primary",
+                      )}
+                    >
+                      <div className="relative aspect-video bg-muted">
+                        <ExerciseMedia
+                          media={{ videoUrl: ex.videoUrl, youtubeUrl: ex.youtubeUrl, imageUrlStart: ex.imageUrlStart, imageUrlEnd: ex.imageUrlEnd, gifUrl: ex.gifUrl }}
+                          alt={locale === "ar" ? ex.nameAr : ex.nameEn}
+                          className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden"
+                          iconClassName="h-7 w-7 text-muted-foreground/40"
+                        />
+                        {isAdded && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-primary/20">
+                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                              <Check className="h-4 w-4" />
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-2">
+                        <p className="truncate text-xs font-medium">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
+                        {ex.targetMuscles && ex.targetMuscles.length > 0 && (
+                          <p className="truncate text-[11px] text-muted-foreground">{ex.targetMuscles.join("، ")}</p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer. */}
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 border-t bg-background px-4 py-3">
+          <span className="text-xs text-muted-foreground">
+            {addedCount > 0 ? L(`${addedCount} تمرين مُضاف`, `${addedCount} added`) : L("اضغط على تمرين لإضافته", "Tap an exercise to add it")}
+          </span>
+          <Button onClick={onClose} className="gap-1.5">{L("تم", "Done")}</Button>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
