@@ -588,7 +588,7 @@ function ExerciseBrowserInline({
         ) : results.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">{t.common.noResults}</p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-3">
             {results.map((ex) => (
               <div key={ex.id} className="overflow-hidden rounded-lg border">
                 <div className="relative aspect-video bg-muted">
