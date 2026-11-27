@@ -46,4 +46,8 @@ yarn-error.log*
 *_log.txt
 *_dry.txt
 
+# FITXNET exercise video source clips — uploaded to Cloudinary by
+# scripts/import-fitxnet-videos.mts; the repo is not the place for the raw files.
+/تمارين fitxnet - علامة Fitxnet/
+
 .vercel
