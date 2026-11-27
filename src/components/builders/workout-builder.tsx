@@ -11,6 +11,7 @@ import {
   GripVertical,
   ChevronDown,
   Check,
+  Star,
   Search,
   Save,
   Loader2,
@@ -33,6 +34,7 @@ import { searchExercisesAction, getExerciseMediaAction, type ExercisePickerItem,
 import type { ActionResult } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
 import { ExerciseMedia } from "@/components/library/exercise-media";
+import { getRecents, addRecent, getFavorites, toggleFavorite } from "@/lib/exercise-recents";
 
 export interface BExercise {
   exercise?: string | null;
@@ -522,6 +524,70 @@ const MUSCLE_FILTERS: { value: string; ar: string; en: string }[] = [
   { value: "cardio", ar: "كارديو", en: "Cardio" },
 ];
 
+/** Favorite toggle (filled when the exercise is a favorite). */
+function FavStar({ active, onClick }: { active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      aria-pressed={active}
+      className="absolute start-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-background/80 text-muted-foreground backdrop-blur transition-colors hover:text-foreground"
+    >
+      <Star className={cn("h-4 w-4", active && "fill-yellow-400 text-yellow-400")} />
+    </button>
+  );
+}
+
+/** Favorites + recently-used quick-pick rows, shown above the library when the
+ * coach hasn't typed a search. Pure localStorage convenience (see exercise-recents). */
+function QuickPicks({
+  favorites,
+  recents,
+  locale,
+  L,
+  onPick,
+}: {
+  favorites: ExercisePickerItem[];
+  recents: ExercisePickerItem[];
+  locale: I18nCtx["locale"];
+  L: (ar: string, en: string) => string;
+  onPick: (ex: ExercisePickerItem) => void;
+}) {
+  if (!favorites.length && !recents.length) return null;
+  const row = (title: string, items: ExercisePickerItem[]) =>
+    items.length ? (
+      <div className="space-y-1.5">
+        <p className="text-xs font-semibold text-muted-foreground">{title}</p>
+        <div className="flex gap-2 overflow-x-auto scrollbar-thin pb-1">
+          {items.map((ex) => (
+            <button
+              key={ex.id}
+              type="button"
+              onClick={() => onPick(ex)}
+              className="w-24 shrink-0 overflow-hidden rounded-xl border text-start transition-colors hover:border-primary"
+            >
+              <div className="relative aspect-video bg-muted">
+                <ExerciseMedia
+                  media={{ videoUrl: ex.videoUrl, youtubeUrl: ex.youtubeUrl, imageUrlStart: ex.imageUrlStart, imageUrlEnd: ex.imageUrlEnd, gifUrl: ex.gifUrl }}
+                  alt={locale === "ar" ? ex.nameAr : ex.nameEn}
+                  className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden"
+                  iconClassName="h-6 w-6 text-muted-foreground/40"
+                />
+              </div>
+              <p className="truncate p-1.5 text-[11px] font-medium">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+    ) : null;
+  return (
+    <div className="space-y-3 rounded-xl border bg-muted/30 p-3">
+      {row(L("⭐ المفضّلة", "⭐ Favorites"), favorites)}
+      {row(L("🕘 مستخدمة مؤخراً", "🕘 Recently used"), recents)}
+    </div>
+  );
+}
+
 /** Inline (no popup) exercise library with "system" / "mine" tabs, used in flat mode. */
 function ExerciseBrowserInline({
   onPick,
@@ -535,6 +601,13 @@ function ExerciseBrowserInline({
   const [category, setCategory] = useState("all");
   const [results, setResults] = useState<ExercisePickerItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [favorites, setFavorites] = useState<ExercisePickerItem[]>([]);
+  const [recents, setRecents] = useState<ExercisePickerItem[]>([]);
+
+  useEffect(() => { setFavorites(getFavorites()); setRecents(getRecents()); }, []);
+  const favIds = new Set(favorites.map((f) => f.id));
+  const onToggleFav = (ex: ExercisePickerItem) => setFavorites(toggleFavorite(ex));
+  const pick = (ex: ExercisePickerItem) => { onPick({ id: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn }); setRecents(addRecent(ex)); };
 
   useEffect(() => {
     setLoading(true);
@@ -583,6 +656,7 @@ function ExerciseBrowserInline({
             </button>
           ))}
         </div>
+        {q.trim() === "" && <QuickPicks favorites={favorites} recents={recents} locale={locale} L={L} onPick={pick} />}
         {loading ? (
           <p className="py-6 text-center text-sm text-muted-foreground"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></p>
         ) : results.length === 0 ? (
@@ -592,6 +666,7 @@ function ExerciseBrowserInline({
             {results.map((ex) => (
               <div key={ex.id} className="overflow-hidden rounded-lg border">
                 <div className="relative aspect-video bg-muted">
+                  <FavStar active={favIds.has(ex.id)} onClick={() => onToggleFav(ex)} />
                   <ExerciseMedia
                     media={{ videoUrl: ex.videoUrl, youtubeUrl: ex.youtubeUrl, imageUrlStart: ex.imageUrlStart, imageUrlEnd: ex.imageUrlEnd, gifUrl: ex.gifUrl }}
                     alt={locale === "ar" ? ex.nameAr : ex.nameEn}
@@ -607,7 +682,7 @@ function ExerciseBrowserInline({
                       <span className="truncate text-xs text-muted-foreground">{ex.targetMuscles.join("، ")}</span>
                     )}
                   </div>
-                  <Button size="sm" className="mt-1 w-full gap-1.5" onClick={() => onPick({ id: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn })}>
+                  <Button size="sm" className="mt-1 w-full gap-1.5" onClick={() => pick(ex)}>
                     <Plus className="h-3.5 w-3.5" />{L("إضافة إلى اليوم", "Add to day")}
                   </Button>
                 </div>
@@ -639,10 +714,14 @@ function ExercisePicker({
   // Multi-add: pick several exercises in one session; count + per-item check.
   const [addedCount, setAddedCount] = useState(0);
   const [added, setAdded] = useState<Set<string>>(new Set());
+  const [favorites, setFavorites] = useState<ExercisePickerItem[]>([]);
+  const [recents, setRecents] = useState<ExercisePickerItem[]>([]);
+  const favIds = new Set(favorites.map((f) => f.id));
+  const onToggleFav = (ex: ExercisePickerItem) => setFavorites(toggleFavorite(ex));
 
-  // Fresh session each time the sheet opens.
+  // Fresh session each time the sheet opens; reload favorites/recents.
   useEffect(() => {
-    if (open) { setAddedCount(0); setAdded(new Set()); setQ(""); setCategory("all"); }
+    if (open) { setAddedCount(0); setAdded(new Set()); setQ(""); setCategory("all"); setFavorites(getFavorites()); setRecents(getRecents()); }
   }, [open]);
 
   useEffect(() => {
@@ -660,6 +739,7 @@ function ExercisePicker({
     onPick({ id: ex.id, nameAr: ex.nameAr, nameEn: ex.nameEn });
     setAddedCount((c) => c + 1);
     setAdded((prev) => new Set(prev).add(ex.id));
+    setRecents(addRecent(ex));
   };
 
   const pill = (activeV: boolean) =>
@@ -709,7 +789,8 @@ function ExercisePicker({
 
         {/* Results. */}
         <div className="flex-1 overflow-y-auto scrollbar-thin px-4 pb-3">
-          <div className="mx-auto w-full max-w-2xl">
+          <div className="mx-auto w-full max-w-2xl space-y-3">
+            {q.trim() === "" && <QuickPicks favorites={favorites} recents={recents} locale={locale} L={L} onPick={handleAdd} />}
             {loading ? (
               <p className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></p>
             ) : results.length === 0 ? (
@@ -719,37 +800,38 @@ function ExercisePicker({
                 {results.map((ex) => {
                   const isAdded = added.has(ex.id);
                   return (
-                    <button
+                    <div
                       key={ex.id}
-                      type="button"
-                      onClick={() => handleAdd(ex)}
                       className={cn(
-                        "overflow-hidden rounded-xl border text-start transition-colors hover:border-primary",
+                        "relative overflow-hidden rounded-xl border transition-colors hover:border-primary",
                         isAdded && "border-primary",
                       )}
                     >
-                      <div className="relative aspect-video bg-muted">
-                        <ExerciseMedia
-                          media={{ videoUrl: ex.videoUrl, youtubeUrl: ex.youtubeUrl, imageUrlStart: ex.imageUrlStart, imageUrlEnd: ex.imageUrlEnd, gifUrl: ex.gifUrl }}
-                          alt={locale === "ar" ? ex.nameAr : ex.nameEn}
-                          className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden"
-                          iconClassName="h-7 w-7 text-muted-foreground/40"
-                        />
-                        {isAdded && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-primary/20">
-                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                              <Check className="h-4 w-4" />
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-2">
-                        <p className="truncate text-xs font-medium">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
-                        {ex.targetMuscles && ex.targetMuscles.length > 0 && (
-                          <p className="truncate text-[11px] text-muted-foreground">{ex.targetMuscles.join("، ")}</p>
-                        )}
-                      </div>
-                    </button>
+                      <FavStar active={favIds.has(ex.id)} onClick={() => onToggleFav(ex)} />
+                      <button type="button" onClick={() => handleAdd(ex)} className="block w-full text-start">
+                        <div className="relative aspect-video bg-muted">
+                          <ExerciseMedia
+                            media={{ videoUrl: ex.videoUrl, youtubeUrl: ex.youtubeUrl, imageUrlStart: ex.imageUrlStart, imageUrlEnd: ex.imageUrlEnd, gifUrl: ex.gifUrl }}
+                            alt={locale === "ar" ? ex.nameAr : ex.nameEn}
+                            className="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden"
+                            iconClassName="h-7 w-7 text-muted-foreground/40"
+                          />
+                          {isAdded && (
+                            <div className="absolute inset-0 flex items-center justify-center bg-primary/20">
+                              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                <Check className="h-4 w-4" />
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-2">
+                          <p className="truncate text-xs font-medium">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
+                          {ex.targetMuscles && ex.targetMuscles.length > 0 && (
+                            <p className="truncate text-[11px] text-muted-foreground">{ex.targetMuscles.join("، ")}</p>
+                          )}
+                        </div>
+                      </button>
+                    </div>
                   );
                 })}
               </div>
