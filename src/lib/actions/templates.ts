@@ -66,6 +66,43 @@ export async function createWorkoutTemplateAction(
   });
 }
 
+/** Lightweight list of the coach's workout templates for the "start from
+ * template" picker on a client with no program yet. Weeks are included so the
+ * builder can be populated immediately after assigning (the assign clones them
+ * verbatim), and the counts drive the picker summary. */
+export interface WorkoutTemplatePickerItem {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  weeks: IWorkoutWeek[];
+  dayCount: number;
+  exerciseCount: number;
+}
+
+export async function listWorkoutTemplatesForPickerAction(): Promise<
+  ActionResult<WorkoutTemplatePickerItem[]>
+> {
+  return runAction(async () => {
+    const scope = await resolveScope();
+    const docs = (await wt.listWorkoutTemplates(scope)) as unknown as Array<{
+      id: string;
+      nameAr: string;
+      nameEn: string;
+      weeks?: IWorkoutWeek[];
+    }>;
+    const items: WorkoutTemplatePickerItem[] = docs.map((d) => {
+      const weeks = d.weeks ?? [];
+      const dayCount = weeks.reduce((n: number, w) => n + (w.days?.length ?? 0), 0);
+      const exerciseCount = weeks.reduce(
+        (n: number, w) => n + (w.days?.reduce((m: number, day) => m + (day.exercises?.length ?? 0), 0) ?? 0),
+        0,
+      );
+      return { id: d.id, nameAr: d.nameAr, nameEn: d.nameEn, weeks, dayCount, exerciseCount };
+    });
+    return ok(items);
+  });
+}
+
 export async function cloneWorkoutTemplateAction(id: string): Promise<ActionResult> {
   return runAction(async () => {
     const scope = await resolveScope();

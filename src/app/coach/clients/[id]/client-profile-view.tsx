@@ -17,6 +17,8 @@ import {
   KeyRound,
   Copy,
   Check,
+  Plus,
+  LayoutTemplate,
   MoreVertical,
   TrendingUp,
   TrendingDown,
@@ -69,7 +71,12 @@ import {
   createBlankNutritionPlanAction,
   saveProgramBuilderAction,
   savePlanBuilderAction,
+  assignTemplateAction,
 } from "@/lib/actions/programs";
+import {
+  listWorkoutTemplatesForPickerAction,
+  type WorkoutTemplatePickerItem,
+} from "@/lib/actions/templates";
 import { WorkoutBuilder, type BWeek } from "@/components/builders/workout-builder";
 import { NutritionBuilder } from "@/components/builders/nutrition-builder";
 import type { ClientPerformanceAnalysis } from "@/lib/services/workout-analytics";
@@ -189,6 +196,11 @@ export function ClientProfileView({
   const [isPending, startTransition] = useTransition();
   const [programState, setProgramState] = useState(program);
   const [nutritionState, setNutritionState] = useState(nutritionPlan);
+  // "Start from template" picker for a client with no program yet.
+  const [tplPickerOpen, setTplPickerOpen] = useState(false);
+  const [templates, setTemplates] = useState<WorkoutTemplatePickerItem[]>([]);
+  const [tplLoading, setTplLoading] = useState(false);
+  const [assigningId, setAssigningId] = useState<string | null>(null);
 
   const latest = history[history.length - 1];
   const first = history[0];
@@ -244,6 +256,34 @@ export function ClientProfileView({
           nameEn,
           weeks: [{ weekNumber: 1, name: { ar: "الأسبوع 1", en: "Week 1" }, days: [] }] as unknown as IWorkoutWeek[],
         });
+      }
+    });
+  }
+
+  function openTemplatePicker() {
+    setTplPickerOpen(true);
+    setTplLoading(true);
+    listWorkoutTemplatesForPickerAction().then((res) => {
+      if (res.ok) setTemplates(res.data!);
+      setTplLoading(false);
+    });
+  }
+
+  function startFromTemplate(tpl: WorkoutTemplatePickerItem) {
+    setAssigningId(tpl.id);
+    startCreatingProgram(async () => {
+      const res = await assignTemplateAction(tpl.id, client.id);
+      setAssigningId(null);
+      if (res.ok) {
+        setProgramState({
+          id: res.data!.id,
+          nameAr: tpl.nameAr,
+          nameEn: tpl.nameEn,
+          weeks: tpl.weeks as unknown as IWorkoutWeek[],
+        });
+        setTplPickerOpen(false);
+      } else {
+        window.alert(res.error);
       }
     });
   }
@@ -578,10 +618,15 @@ export function ClientProfileView({
               description={L("أنشئ برنامج تمرين خاصاً بهذا العميل.", "Create a workout program for this client.")}
             >
               {canWrite && (
-                <Button onClick={createProgram} disabled={creatingProgram}>
-                  {creatingProgram && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {L("إنشاء برنامج تمرين", "Create workout program")}
-                </Button>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Button onClick={openTemplatePicker} disabled={creatingProgram} className="gap-1.5">
+                    <LayoutTemplate className="h-4 w-4" />{L("ابدأ من قالب", "Start from template")}
+                  </Button>
+                  <Button variant="outline" onClick={createProgram} disabled={creatingProgram} className="gap-1.5">
+                    {creatingProgram && !assigningId ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                    {L("ابدأ من جديد", "Start from scratch")}
+                  </Button>
+                </div>
               )}
             </EmptyState>
           )}
@@ -672,6 +717,47 @@ export function ClientProfileView({
             expired={isExpired}
             onDone={() => { setRenewOpen(false); router.refresh(); }}
           />
+          <Dialog open={tplPickerOpen} onOpenChange={setTplPickerOpen}>
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle>{L("ابدأ من قالب", "Start from a template")}</DialogTitle>
+              </DialogHeader>
+              <div className="max-h-96 space-y-2 overflow-y-auto scrollbar-thin">
+                {tplLoading ? (
+                  <p className="py-8 text-center text-sm text-muted-foreground"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></p>
+                ) : templates.length === 0 ? (
+                  <div className="py-8 text-center">
+                    <p className="text-sm text-muted-foreground">{L("لا توجد قوالب تمرين بعد.", "You have no workout templates yet.")}</p>
+                    <Button asChild variant="link" className="mt-1">
+                      <Link href="/coach/templates">{L("أنشئ قالباً أولاً", "Create a template first")}</Link>
+                    </Button>
+                  </div>
+                ) : (
+                  templates.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      disabled={!!assigningId}
+                      onClick={() => startFromTemplate(tpl)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-start transition-colors hover:bg-accent disabled:opacity-60"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{locale === "ar" ? tpl.nameAr : tpl.nameEn}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {tpl.dayCount} {L("يوم", "days")} · {tpl.exerciseCount} {L("تمرين", "exercises")}
+                        </p>
+                      </div>
+                      {assigningId === tpl.id ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+                      ) : (
+                        <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            </DialogContent>
+          </Dialog>
         </>
       )}
     </div>
