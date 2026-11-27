@@ -4,8 +4,8 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Plus,
+  Minus,
   Trash2,
-  GripVertical,
   ChevronUp,
   ChevronDown,
   Search,
@@ -91,6 +91,16 @@ export function WorkoutBuilder({
   const [saving, startSaving] = useTransition();
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [mediaMap, setMediaMap] = useState<Record<string, ExerciseMediaInfo>>({});
+  // Which exercise rows are expanded for editing (collapsed by default — the row
+  // shows just name + a sets×reps summary until the coach taps it open).
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggleExpanded = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   // Fetch thumbnails for any exercise already in the program that we don't have media for yet.
   useEffect(() => {
@@ -121,6 +131,9 @@ export function WorkoutBuilder({
     mut((w) => { const list = w[wi].days[di].exercises; const ni = ei + dir; if (ni < 0 || ni >= list.length) return; [list[ei], list[ni]] = [list[ni], list[ei]]; list.forEach((x, i) => (x.order = i + 1)); });
   const setExField = (wi: number, di: number, ei: number, field: keyof BExercise, value: string) =>
     mut((w) => { const ex = w[wi].days[di].exercises[ei] as unknown as Record<string, unknown>; ex[field] = field === "sets" || field === "restSeconds" ? Number(value) || 0 : value; });
+  // One-tap rep scheme: sets + reps together (progressive-overload presets).
+  const applyScheme = (wi: number, di: number, ei: number, sets: number, reps: string) =>
+    mut((w) => { const ex = w[wi].days[di].exercises[ei]; ex.sets = sets; ex.reps = reps; });
 
   function save() {
     startSaving(async () => {
@@ -131,11 +144,15 @@ export function WorkoutBuilder({
 
   function exerciseRow(wi: number, di: number, ex: BExercise, ei: number, total: number) {
     const media = ex.exercise ? mediaMap[ex.exercise] : undefined;
+    const key = `${wi}-${di}-${ei}`;
+    const open = expanded.has(key);
+    const restLabel = L("ث", "s");
+    const summary = `${ex.sets} ${t.client.sets} · ${ex.reps} ${t.client.reps}${ex.restSeconds ? ` · ${ex.restSeconds}${restLabel} ${t.client.rest}` : ""}`;
     return (
-      <div key={ex.exercise ?? `${ex.nameEn}-${ei}`} className="rounded-md border bg-muted/30 p-2">
-        <div className="flex items-center gap-2">
-          <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <div className="relative h-[60px] w-[60px] shrink-0 overflow-hidden rounded-lg bg-muted">
+      <div key={ex.exercise ?? `${ex.nameEn}-${ei}`} className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+        {/* Collapsed header — tap to expand/collapse. */}
+        <button type="button" onClick={() => toggleExpanded(key)} className="flex w-full items-center gap-3 p-2.5 text-start">
+          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-muted">
             <ExerciseMedia
               media={media ?? {}}
               alt={locale === "ar" ? ex.nameAr : ex.nameEn}
@@ -143,31 +160,87 @@ export function WorkoutBuilder({
               iconClassName="h-5 w-5 text-muted-foreground/40"
             />
           </div>
-          <span className="flex-1 truncate text-sm font-medium">{locale === "ar" ? ex.nameAr : ex.nameEn}</span>
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => moveExercise(wi, di, ei, -1)} disabled={ei === 0}><ChevronUp className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => moveExercise(wi, di, ei, 1)} disabled={ei === total - 1}><ChevronDown className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={() => removeExercise(wi, di, ei)}><Trash2 className="h-4 w-4" /></Button>
-        </div>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <Field label={t.client.sets}><Input className="h-8" type="number" value={ex.sets} onChange={(e) => setExField(wi, di, ei, "sets", e.target.value)} /></Field>
-          <Field label={t.client.reps}><Input className="h-8" value={ex.reps} onChange={(e) => setExField(wi, di, ei, "reps", e.target.value)} /></Field>
-          <Field label={`${t.client.rest} (s)`}><Input className="h-8" type="number" value={ex.restSeconds} onChange={(e) => setExField(wi, di, ei, "restSeconds", e.target.value)} /></Field>
-          <Field label="Tempo"><Input className="h-8" value={ex.tempo ?? ""} onChange={(e) => setExField(wi, di, ei, "tempo", e.target.value)} /></Field>
-          <Field label={L("ملاحظات", "Notes")}><Input className="h-8" value={ex.notes ?? ""} onChange={(e) => setExField(wi, di, ei, "notes", e.target.value)} /></Field>
-        </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{locale === "ar" ? ex.nameAr : ex.nameEn}</p>
+            <p className="truncate text-xs text-muted-foreground">{summary}</p>
+          </div>
+          <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
+        </button>
+
+        {open && (
+          <div className="space-y-3 border-t px-3 pb-3 pt-3">
+            {/* One-tap rep schemes. */}
+            <div className="flex flex-wrap gap-1.5">
+              {REP_PRESETS.map((p) => {
+                const active = ex.sets === p.sets && ex.reps === p.reps;
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => applyScheme(wi, di, ei, p.sets, p.reps)}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                      active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent",
+                    )}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Steppers + fields. */}
+            <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+              <Field label={t.client.sets}>
+                <Stepper value={ex.sets} min={1} max={20} onChange={(v) => setExField(wi, di, ei, "sets", String(v))} />
+              </Field>
+              <Field label={t.client.reps}>
+                <Input className="h-9 w-20" value={ex.reps} onChange={(e) => setExField(wi, di, ei, "reps", e.target.value)} />
+              </Field>
+              <Field label={`${t.client.rest} (${restLabel})`}>
+                <Stepper value={ex.restSeconds} min={0} max={600} step={15} onChange={(v) => setExField(wi, di, ei, "restSeconds", String(v))} />
+              </Field>
+              <Field label="Tempo">
+                <Input className="h-9 w-20" dir="ltr" value={ex.tempo ?? ""} onChange={(e) => setExField(wi, di, ei, "tempo", e.target.value)} />
+              </Field>
+            </div>
+            <Field label={L("ملاحظات", "Notes")}>
+              <Input className="h-9" value={ex.notes ?? ""} onChange={(e) => setExField(wi, di, ei, "notes", e.target.value)} />
+            </Field>
+
+            {/* Row actions. */}
+            <div className="flex items-center justify-between border-t pt-2">
+              <div className="flex gap-1">
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => moveExercise(wi, di, ei, -1)} disabled={ei === 0}><ChevronUp className="h-4 w-4" /></Button>
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => moveExercise(wi, di, ei, 1)} disabled={ei === total - 1}><ChevronDown className="h-4 w-4" /></Button>
+              </div>
+              <Button variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={() => removeExercise(wi, di, ei)}>
+                <Trash2 className="h-4 w-4" />{t.common.delete}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   const nameFields = (
-    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div className="grid flex-1 gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5"><Label>{L("الاسم بالعربية", "Arabic name")}</Label><Input value={nameAr} onChange={(e) => setNameAr(e.target.value)} /></div>
-        <div className="space-y-1.5"><Label>{L("الاسم بالإنجليزية", "English name")}</Label><Input dir="ltr" value={nameEn} onChange={(e) => setNameEn(e.target.value)} /></div>
-      </div>
-      <Button onClick={save} disabled={saving} className="gap-2">
+    <div className="mb-4 grid gap-3 sm:grid-cols-2">
+      <div className="space-y-1.5"><Label>{L("الاسم بالعربية", "Arabic name")}</Label><Input value={nameAr} onChange={(e) => setNameAr(e.target.value)} /></div>
+      <div className="space-y-1.5"><Label>{L("الاسم بالإنجليزية", "English name")}</Label><Input dir="ltr" value={nameEn} onChange={(e) => setNameEn(e.target.value)} /></div>
+    </div>
+  );
+
+  // Persistent save bar — sticks to the bottom of the scroll so the coach never
+  // has to scroll back up to save, and always sees the saved state.
+  const saveBar = (
+    <div className="sticky bottom-0 z-20 mt-6 flex items-center justify-between gap-3 border-t bg-background/85 py-3 backdrop-blur-md">
+      <span className="text-xs text-muted-foreground">
+        {saving ? L("جارٍ الحفظ…", "Saving…") : savedAt ? `${t.common.saved} ${savedAt}` : L("لم يُحفظ بعد", "Not saved yet")}
+      </span>
+      <Button onClick={save} disabled={saving} size="lg" className="gap-2">
         {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-        {savedAt ? `${t.common.saved} ${savedAt}` : t.common.save}
+        {t.common.save}
       </Button>
     </div>
   );
@@ -233,6 +306,7 @@ export function WorkoutBuilder({
             <ExerciseBrowserInline onPick={(ex) => addExercise(0, activeDay, ex)} />
           </div>
         )}
+        {saveBar}
       </div>
     );
   }
@@ -276,6 +350,8 @@ export function WorkoutBuilder({
         <Button variant="outline" onClick={addWeek} className="gap-2"><Plus className="h-4 w-4" />{L("إضافة أسبوع", "Add week")}</Button>
       </div>
 
+      {saveBar}
+
       <ExercisePicker
         open={!!picker}
         onClose={() => setPicker(null)}
@@ -287,6 +363,54 @@ export function WorkoutBuilder({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="space-y-1"><span className="text-[11px] text-muted-foreground">{label}</span>{children}</div>;
+}
+
+/** Common sets×reps schemes — one tap fills both fields. */
+const REP_PRESETS: { label: string; sets: number; reps: string }[] = [
+  { label: "3×8-12", sets: 3, reps: "8-12" },
+  { label: "4×10", sets: 4, reps: "10" },
+  { label: "5×5", sets: 5, reps: "5" },
+  { label: "3×12-15", sets: 3, reps: "12-15" },
+  { label: "4×6-8", sets: 4, reps: "6-8" },
+];
+
+/** iOS-style −/+ stepper for whole-number fields (sets, rest seconds). */
+function Stepper({
+  value,
+  onChange,
+  min = 0,
+  max = 999,
+  step = 1,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+}) {
+  return (
+    <div className="inline-flex items-center rounded-full border bg-background">
+      <button
+        type="button"
+        aria-label="decrease"
+        className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+        onClick={() => onChange(Math.max(min, value - step))}
+        disabled={value <= min}
+      >
+        <Minus className="h-4 w-4" />
+      </button>
+      <span className="min-w-[2.5ch] text-center text-sm font-semibold tabular-nums">{value}</span>
+      <button
+        type="button"
+        aria-label="increase"
+        className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+        onClick={() => onChange(Math.min(max, value + step))}
+        disabled={value >= max}
+      >
+        <Plus className="h-4 w-4" />
+      </button>
+    </div>
+  );
 }
 
 const MUSCLE_FILTERS: { value: string; ar: string; en: string }[] = [
