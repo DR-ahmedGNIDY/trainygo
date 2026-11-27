@@ -188,7 +188,7 @@ export function ExerciseLibrary({
         <EmptyState icon={Dumbbell} title={t.common.noResults} description={t.common.emptyDescription} />
       ) : (
         <>
-          <div className={`grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${isPending ? "opacity-60" : ""}`}>
+          <div className={`grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4 ${isPending ? "opacity-60" : ""}`}>
             {items.map((e) => (
               <Card key={e._id} className="overflow-hidden transition-shadow hover:shadow-md">
                 <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-muted">
